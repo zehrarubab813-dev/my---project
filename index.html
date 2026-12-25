@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1Now damage claim (prototype)</title>
+<style>
+:root{--ink:#14263d;--bg:#eef2f5;--card:#fff;--line:#c9d3dd;--blue:#1757c2;--amber:#fff1c7;--red:#b3261e;--green:#146c43}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header,main{max-width:640px;margin:auto;padding:14px}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+h1{font-size:1.15rem;margin:0}h2{margin:0 0 12px;font-size:1.3rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.bar{height:8px;background:var(--line);border-radius:8px;overflow:hidden;margin:6px 0 14px}
+.bar div{height:100%;background:var(--blue);transition:width .2s}
+label{display:block;font-weight:600;margin:12px 0 4px}
+input,select,textarea{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+input[type=checkbox]{width:auto;margin-right:8px}
+button{font:inherit;font-weight:600;padding:11px 16px;border-radius:8px;border:1px solid var(--blue);background:var(--blue);color:#fff;cursor:pointer}
+button.alt{background:#fff;color:var(--blue)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #f0a500}
+.row{display:flex;justify-content:space-between;gap:10px;margin-top:16px}
+.photos{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.shot{border:2px dashed var(--line);border-radius:10px;padding:10px;text-align:center;margin:0;cursor:pointer;min-height:110px}
+.shot.done{border:2px solid var(--green)}
+.shot:last-child{grid-column:1/-1}
+.shot img{display:block;width:100%;height:100px;object-fit:cover;border-radius:6px;margin-bottom:6px}
+.shot input{position:absolute;opacity:0;width:1px}
+.shot:focus-within{outline:3px solid #f0a500}
+.note{background:var(--amber);border-radius:8px;padding:10px;margin-top:12px}
+.urgent{background:#fde3e1;color:var(--red)}
+.err{color:var(--red);font-weight:600;margin-top:12px}
+dialog{border:0;border-radius:12px;width:min(520px,92vw);padding:16px}
+pre{white-space:pre-wrap;font:inherit;background:var(--bg);padding:10px;border-radius:8px}
+</style>
+</head>
+<body>
+<header><h1>1Now damage claim</h1><button class="alt" id="help">Get help</button></header>
+<main>
+<div id="progressText"></div>
+<div class="bar"><div id="fill"></div></div>
+<div class="card" id="screen"></div>
+<p><small>Prototype with mock data. Claims are not sent to 1Now or an insurer.</small></p>
+</main>
+<dialog id="dlg">
+<h2>Message for support</h2>
+<pre id="msg"></pre>
+<div class="row"><button class="alt" id="close">Close</button><button id="copy">Copy message</button></div>
+</dialog>
+<script>
+const bookings={
+"BK-1042":{vehicle:"2023 Toyota Corolla",plate:"ABC-123",renter:"Sam Carter",start:"2026-12-18",end:"2026-12-22"},
+"BK-1057":{vehicle:"2022 Honda Civic",plate:"LEB-4821",renter:"Ayesha Khan",start:"2026-12-23",end:"2026-12-29"},
+"BK-1063":{vehicle:"2024 Kia Sportage",plate:"RNT-907",renter:"Daniel Reed",start:"2026-12-10",end:"2026-12-14"}};
+const SHOTS=["Front","Back","Left side","Right side","Damage close-up"];
+const KEY="claimDraft",DONE="claimsFiled";
+const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}};
+const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+const fresh=()=>({step:0,booking:"",vehicle:"",plate:"",renter:"",when:"",what:"",where:"",injury:false,undrivable:false,reason:""});
+let d={...fresh(),...read(KEY,{})},photos={};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const manual=()=>d.booking==="OTHER";
+const field=(k,label,type="text")=>`<label for="${k}">${label}</label><input id="${k}" data-k="${k}" type="${type}" value="${esc(d[k])}">`;
+const missingShots=()=>SHOTS.filter(s=>!photos[s]);
+
+function errors(step){
+ const e=[];
+ if(step===0){
+  if(!d.booking)e.push("Choose a booking.");
+  if(manual()&&(!d.vehicle.trim()||!d.plate.trim()||!d.renter.trim()))e.push("Enter the vehicle, plate and renter.");
+ }
+ if(step===1&&missingShots().length&&d.reason.trim().length<10)
+  e.push("Add all 5 photos, or explain why some are missing (10+ characters).");
+ if(step===2){
+  if(!d.when)e.push("Enter when the damage happened or was found.");
+  else if(new Date(d.when)>new Date())e.push("The date and time cannot be in the future.");
+  if(d.what.trim().length<20)e.push("Describe what happened in at least 20 characters.");
+ }
+ return e;
+}
+function warnings(){
+ const w=[],b=bookings[d.booking];
+ if(missingShots().length)w.push("Missing photos: "+missingShots().join(", ")+".");
+ if(manual())w.push("Booking not found. Support will need to match it by hand.");
+ if(d.when){
+  const day=d.when.slice(0,10);
+  if(b&&(day<b.start||day>b.end))w.push("The date is outside the rental period. Check the booking.");
+  if(Date.now()-new Date(d.when)>864e5)w.push("Reported over 24 hours later. Attach handover records if you have them.");
+ }
+ if(!d.where.trim())w.push("Location not added.");
+ if(read(DONE,[]).includes(d.booking))w.push("A claim was already filed for this booking in this browser.");
+ return w;
+}
+const route=()=>d.injury||d.undrivable?"Urgent: phone support now":missingShots().length||manual()?"On hold: more information needed":"Ready for claim review";
+const notes=()=>warnings().map(w=>`<div class="note">${esc(w)}</div>`).join("");
+const urgentBox=()=>d.injury||d.undrivable?`<div class="note urgent"><b>Urgent.</b> ${d.injury?"If anyone is hurt, call emergency services first. ":""}Contact support now using Get help. Do not wait for the claim review.</div>`:"";
+
+function render(){
+ const s=d.step,b=bookings[d.booking];
+ $("fill").style.width=(s+1)*25+"%";
+ $("progressText").textContent=`Step ${s+1} of 4`;
+ let h="";
+ if(s===0){
+  h=`<h2>Vehicle and booking</h2><label for="booking">Booking</label><select id="booking" data-k="booking"><option value="">Choose a booking</option>${Object.entries(bookings).map(([id,x])=>`<option value="${id}" ${d.booking===id?"selected":""}>${id}, ${x.renter}, ${x.plate}</option>`).join("")}<option value="OTHER" ${manual()?"selected":""}>My booking is not listed</option></select>`;
+  if(b)h+=`<p><b>${b.vehicle}</b> (${b.plate})<br>Renter: ${b.renter}<br>Rental: ${b.start} to ${b.end}</p>`;
+  if(manual())h+=field("vehicle","Vehicle make and model")+field("plate","Number plate")+field("renter","Renter name");
+ }
+ if(s===1){
+  h=`<h2>Photo checklist</h2><p>${5-missingShots().length} of 5 added. Tap a box to take or choose a photo.</p><div class="photos">${SHOTS.map(n=>`<label class="shot ${photos[n]?"done":""}">${photos[n]?`<img src="${photos[n].url}" alt="${n} preview">✓ ${n}<br><small>Tap to replace</small>`:`<br>+ ${n}`}<input type="file" accept="image/*" data-shot="${n}"></label>`).join("")}</div>`;
+  if(missingShots().length)h+=`<div class="note">Missing: ${missingShots().join(", ")}</div><label for="reason">If you can't add them all, why?</label><textarea id="reason" data-k="reason" rows="2">${esc(d.reason)}</textarea>`;
+ }
+ if(s===2){
+  h=`<h2>What happened</h2>${field("when","When it happened or was found","datetime-local")}${field("where","Location")}<label for="what">Description</label><textarea id="what" data-k="what" rows="4">${esc(d.what)}</textarea>
+  <label><input type="checkbox" data-k="injury" ${d.injury?"checked":""}>Someone was injured</label><label><input type="checkbox" data-k="undrivable" ${d.undrivable?"checked":""}>The vehicle can't be driven safely</label>${urgentBox()}`;
+ }
+ if(s===3){
+  const v=b||d;
+  h=`<h2>Check and submit</h2><p><b>${esc(v.vehicle)}</b> (${esc(v.plate)})<br>Renter: ${esc(v.renter)}<br>When: ${esc(d.when.replace("T"," "))}<br>Photos: ${5-missingShots().length} of 5</p><p>${esc(d.what)}</p><p>Next step: <b>${route()}</b></p>${urgentBox()}${notes()}`;
+ }
+ $("screen").innerHTML=h+`<div id="err" class="err" role="alert"></div><div class="row">${s?'<button class="alt" id="back">Back</button>':"<span></span>"}<button id="next">${s===3?"Submit claim":"Continue"}</button></div>`;
+}
+
+$("screen").addEventListener("input",e=>{
+ const k=e.target.dataset.k;if(!k)return;
+ d[k]=e.target.type==="checkbox"?e.target.checked:e.target.value;write(KEY,d);
+});
+$("screen").addEventListener("change",e=>{
+ const n=e.target.dataset.shot,f=e.target.files&&e.target.files[0];
+ if(n&&f){
+  if(!f.type.startsWith("image/")||f.size>10e6){$("err").textContent="Choose an image under 10 MB.";return}
+  if(photos[n])URL.revokeObjectURL(photos[n].url);
+  photos[n]={url:URL.createObjectURL(f)};render();
+ }else if(["booking","injury","undrivable"].includes(e.target.dataset.k))render();
+});
+$("screen").addEventListener("click",e=>{
+ if(e.target.id==="back"){d.step--;write(KEY,d);render()}
+ if(e.target.id==="again"){reset();render()}
+ if(e.target.id!=="next")return;
+ let bad=errors(d.step);
+ if(d.step===3){
+  for(const i of [0,1,2])if(errors(i).length){d.step=i;render();$("err").textContent=errors(i).join(" ");return}
+  if(!navigator.onLine){$("err").textContent="You are offline. Keep this page open and try again when connected.";return}
+  return submit();
+ }
+ if(bad.length){$("err").textContent=bad.join(" ");return}
+ d.step++;write(KEY,d);render();scrollTo(0,0);
+});
+function reset(){d=fresh();photos={};try{localStorage.removeItem(KEY)}catch{}}
+function submit(){
+ const id="CLM-"+Date.now().toString().slice(-6),status=route(),urgent=urgentBox(),miss=missingShots();
+ if(!manual())write(DONE,[...read(DONE,[]),d.booking]);
+ reset();$("progressText").textContent="Complete";
+ $("screen").innerHTML=`<h2 style="color:var(--green)">✓ Claim submitted</h2><p>Reference: <b>${id}</b><br>Status: <b>${status}</b></p>${urgent}${miss.length?`<div class="note">Still needed: ${miss.join(", ")}. Send these to support with your reference.</div>`:""}<p>Keep this reference. This is a demo, so nothing was actually sent.</p><button id="again">Start another claim</button>`;
+ lastRef=id;
+}
+let lastRef="";
+$("help").onclick=()=>{
+ const b=bookings[d.booking]||d;
+ $("msg").textContent=`Hi 1Now support, I need help with a damage claim.\nReference: ${lastRef&&!d.booking?lastRef:"not submitted yet"}\nBooking: ${d.booking||"not selected"}\nVehicle: ${b.vehicle||"-"} (${b.plate||"-"})\nStep: ${d.step+1} of 4\nMissing photos: ${lastRef&&!d.booking?"see claim":missingShots().join(", ")||"none"}\nUrgent: ${d.injury||d.undrivable?"YES":"no"}\nMy question: `;
+ $("copy").textContent="Copy message";$("dlg").showModal();
+};
+$("close").onclick=()=>$("dlg").close();
+$("copy").onclick=async()=>{
+ try{await navigator.clipboard.writeText($("msg").textContent);$("copy").textContent="Copied"}
+ catch{getSelection().selectAllChildren($("msg"));$("copy").textContent="Text selected, copy it"}
+};
+if(d.step>1)d.step=1; // photos are not saved across reloads
+render();
+</script>
+</body>
+</html>
